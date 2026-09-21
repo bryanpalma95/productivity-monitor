@@ -3,7 +3,7 @@
    Estado global, almacenamiento y utilidades
    ============================================================ */
 
-const APP_VERSION = '2.3.3';
+const APP_VERSION = '2.3.4';
 
 // ===== Estado Global =====
 const App = {
@@ -22,7 +22,8 @@ const App = {
   visualizerInterval: null,
   privacyMode: false,
   isRecording: false,
-  restoredSession: null
+  restoredSession: null,
+  screenshotsEnabled: true
 };
 
 // ===== Almacenamiento Local =====

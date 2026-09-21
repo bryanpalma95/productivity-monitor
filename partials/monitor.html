@@ -27,6 +27,13 @@
           <i class="fas fa-stop"></i> Detener
         </button>
       </div>
+      <div style="margin-top:12px;display:flex;align-items:center;gap:10px">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.9rem">
+          <input type="checkbox" id="screenshotsToggle" checked onchange="toggleScreenshots(this.checked)">
+          📸 Capturas automáticas
+        </label>
+        <span id="screenshotsStatus" style="font-size:0.8rem;color:var(--text-secondary)">cada 30s + cambios detectados</span>
+      </div>
     </div>
 
     <div class="card monitor-card">

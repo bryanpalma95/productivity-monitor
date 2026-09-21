@@ -1,4 +1,12 @@
-﻿## [2.3.3] - 2026-08-20
+﻿## [2.3.4] - 2026-09-21
+
+### Added
+- **Toggle capturas automáticas** — checkbox en la card "Captura de Pantalla" para
+  habilitar o deshabilitar las capturas automáticas sin detener el stream de pantalla.
+  Al desactivar se detienen el intervalo periódico (30s) y el frame differencing.
+  Al reactivar se reanudan de inmediato si hay sesión y stream activos.
+
+## [2.3.3] - 2026-08-20
 
 ### Added
 - **Informe Detallado** — nuevo boton junto a "Resumen IA" en el modal de sesion.

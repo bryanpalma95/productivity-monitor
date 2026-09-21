@@ -309,18 +309,47 @@ function stopScreenCapture() {
 
 function startScreenshotInterval() {
   clearInterval(App.screenshotInterval);
+  App.screenshotInterval = null;
+
+  if (!App.screenshotsEnabled) {
+    // Frame differencing también desactivado cuando las capturas están off
+    stopDiffAnalysis();
+    return;
+  }
 
   // Captura inmediata al iniciar — no esperar 30s
   captureScreenshot();
 
   App.screenshotInterval = setInterval(() => {
-    if (App.currentSession && App.screenStream) {
+    if (App.currentSession && App.screenStream && App.screenshotsEnabled) {
       captureScreenshot();
     }
   }, 30000);
 
   // Activar frame differencing
   startDiffAnalysis();
+}
+
+function toggleScreenshots(enabled) {
+  App.screenshotsEnabled = enabled;
+
+  const statusEl = document.getElementById('screenshotsStatus');
+
+  if (enabled) {
+    // Reanudar capturas si hay sesión y stream activos
+    if (App.currentSession && App.screenStream) {
+      startScreenshotInterval();
+    }
+    if (statusEl) statusEl.textContent = 'cada 30s + cambios detectados';
+    showToast('📸 Capturas automáticas activadas');
+  } else {
+    // Detener intervalo y frame differencing, sin tocar el stream
+    clearInterval(App.screenshotInterval);
+    App.screenshotInterval = null;
+    stopDiffAnalysis();
+    if (statusEl) statusEl.textContent = 'desactivadas';
+    showToast('⏸️ Capturas automáticas desactivadas', 'info');
+  }
 }
 
 async function captureScreenshot() {
