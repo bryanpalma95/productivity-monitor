@@ -1,9 +1,9 @@
 /* ============================================================
-   Productivity Monitor - Service Worker v2.3.0
+   Productivity Monitor - Service Worker v2.4.0
    Cache offline para PWA — JS/HTML usan network-first
    ============================================================ */
 
-const CACHE_NAME = 'productivity-monitor-2.0.0';
+const CACHE_NAME = 'productivity-monitor-2.4.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -61,9 +61,15 @@ self.addEventListener('message', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = event.request.url;
 
-  // No interceptar peticiones a APIs externas ni Firebase
+  // No interceptar peticiones a APIs externas, STT ni Firebase
   if (
     url.includes('omniroute') ||
+    url.includes('api.groq.com') ||
+    url.includes('api.deepgram.com') ||
+    url.includes('openrouter.ai') ||
+    url.includes('api.openai.com') ||
+    url.includes('api.anthropic.com') ||
+    url.includes('api.mistral.ai') ||
     url.includes('fonts.googleapis') ||
     url.includes('cdnjs') ||
     url.includes('gstatic.com') ||

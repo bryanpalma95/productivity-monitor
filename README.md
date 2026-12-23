@@ -24,14 +24,17 @@ Abre la página en Chrome o Edge y comienza a monitorear. Sin instalación, sin 
 
 La app usa **dos servicios de IA distintos**. Ambos son gratuitos (sin tarjeta de crédito).
 
-### Groq API Key — Transcripción de Audio (Whisper)
+### Motor de Transcripción (STT) — Groq Whisper o Deepgram Nova-3
 
-Convierte tu voz en texto en tiempo real.
+Configura tu motor de voz en **Mis Datos → Transcripción de Audio (Motor STT)**:
 
-1. Ve a [console.groq.com](https://console.groq.com) → crea cuenta gratuita
-2. Menú lateral → **API Keys** → **Create API Key**
-3. Copia la key (empieza con `gsk_...`)
-4. En la app → **Mis Datos** → pégala en **Groq API Key** → **Guardar**
+- **Groq Whisper (gratis, recomendado para empezar)** — VAD real (descarta silencios), *overlap* sin cortes, contexto del proyecto en vivo (`prompt`), `verbose_json` y reintentos automáticos ante `429`.
+  1. Ve a [console.groq.com](https://console.groq.com) → crea cuenta gratuita → **API Keys** → **Create API Key** (`gsk_...`)
+  2. Pégala en **Mis Datos → Transcripción de Audio** → **Guardar Configuración STT**
+- **Deepgram Nova-3 (tiempo real `<300ms` + diarización)** — WebSocket directo desde el navegador con parciales en vivo, `keyterm` prompting y etiquetado automático de hablantes (`H1, H2...`).
+  1. Ve a [console.deepgram.com](https://console.deepgram.com) → crea una API key
+  2. Selecciona **Deepgram Nova-3** en **Mis Datos** y guarda tu key
+- **Web Speech API (fallback)** — funciona sin API key (solo micrófono, Chrome/Edge).
 
 ### Proveedor de Resumen IA (configurable)
 
@@ -50,12 +53,13 @@ Por defecto usa **OpenRouter (gratuito)**. También soporta: OpenAI, Groq, Anthr
 
 ## 📋 Características
 
-### 🎙️ Transcripción de Audio
-- **Micrófono**: transcribe tu voz con Groq Whisper (o Web Speech API como fallback)
-- **Audio del sistema**: captura todo lo que suena en tu PC — ideal para reuniones en Meet, Teams, Zoom
-- **Ambas fuentes simultáneamente** — entradas del sistema marcadas con 🔊
-- Grabación casi continua: 14s de cada 15s (1s de gap entre chunks)
-- Timestamps precisos en cada entrada
+### 🎙️ Transcripción de Audio (v2.4.0)
+- **Multi-proveedor STT**: **Groq Whisper** (gratis, mejorado), **Deepgram Nova-3** (WebSocket streaming `<300ms` + diarización) o **Web Speech API** (fallback)
+- **VAD real en el navegador**: graba continuamente sin los gaps fijos anteriores, descarta silencios y rota con *overlap* de 250 ms
+- **Vocabulario en vivo**: reutiliza tu **Contexto del Proyecto** como `prompt` (Whisper) o `keyterm` (Deepgram)
+- **Anti-alucinaciones y retry `429`**: `verbose_json`, deduplicación de bordes y cola con backoff exponencial
+- **Micrófono + Audio del sistema simultáneamente** — entradas del sistema marcadas con `🔊` (o `[🔊 · H1]` con diarización Deepgram)
+- Timestamps precisos (orden cronológico garantizado)
 
 ### 🎙️ Modo Entrevista (ideal para móvil)
 - Un clic para iniciar — solo micrófono, sin compartir pantalla
@@ -178,6 +182,8 @@ npx serve .
 
 | Versión | Fecha | Cambios principales |
 |---------|-------|---------------------|
+| 2.4.0 | 23-12-2026 | Multi-proveedor STT (Groq VAD/retry + Deepgram Nova-3 streaming/diarización), contexto en vivo, caché Informe Detallado y fixes críticos (Firebase, PDF, SW, UTF-8) |
+| 2.3.4 | 21-09-2026 | Toggle capturas automáticas |
 | 2.3.3 | 20-08-2026 | Informe Detallado + Resumen Ejecutivo (2 modos) |
 | 2.3.1 | 20-08-2026 | Guía de onboarding de primera vez |
 | 2.3.0 | 20-08-2026 | Modo Entrevista (mic + descarga audio) |

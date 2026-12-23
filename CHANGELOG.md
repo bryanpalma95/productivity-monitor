@@ -1,4 +1,29 @@
-﻿## [2.3.4] - 2026-09-21
+﻿## [2.4.0] - 2026-12-23
+
+### Added
+- **Arquitectura multi-proveedor STT** (`STT_PROVIDERS` en `core.js` + selector en Mis Datos):
+  - **Groq Whisper mejorado** (`whisper-large-v3-turbo` / `whisper-large-v3`) como default gratuito.
+  - **Deepgram Nova-3** en streaming real por WebSocket directo desde el navegador (`Sec-WebSocket-Protocol`), con parciales en vivo (`<300ms`), `smart_format`, `endpointing`, keepalive, reconexión automática y **diarización de hablantes real** (`H1, H2...`).
+  - **Web Speech API** como fallback sin API key.
+- **Contexto del Proyecto en vivo**: extrae glosario, nombres y correcciones fonéticas para enviarlos como `prompt` a Groq Whisper y como `keyterm` a Deepgram Nova-3.
+- **Detección de actividad de voz (VAD) real en el navegador**: graba de forma continua, descarta silencios antes de llamar a la API, corta en pausas naturales y rota segmentos largos con *overlap* de 250 ms para no cortar palabras.
+- **Caché de Informe Detallado** (`aiDetailedReport`, `aiDetailedReportDate`) con botón Regenerar y badge `Guardado`.
+- **Opción de modelo IA personalizado** en el selector de proveedor de resúmenes y modelos actualizados (OpenRouter, OpenAI, Groq, Anthropic, Mistral).
+- **Botón "Probar conexión" para STT** (valida Groq por REST y Deepgram por WebSocket).
+
+### Fixed
+- **Pérdida del 33% del audio del micrófono**: antes el intervalo disparaba cada 15 s pero detenía el `MediaRecorder` a los 10 s (5 s perdidos por ciclo).
+- **Timestamps desfasados del micrófono**: ahora ambos (mic y sistema) registran `chunkStartTime` y las entradas se insertan ordenadas cronológicamente.
+- **Alucinaciones de Whisper y límites `429`**: uso de `temperature: 0`, `response_format: verbose_json` (filtrado por `no_speech_prob`, `avg_logprob` y `compression_ratio`), filtro de frases típicas de alucinación, deduplicación en frontera de *overlap* y cola con reintento/backoff ante HTTP `429`.
+- **Ciclo de vida de audio/entrevista**: `endSession()` ahora detiene audio aunque solo se use Audio del Sistema; el último chunk al finalizar una sesión normal no se pierde porque guarda el `sessionId`; Modo Entrevista espera `onstop` antes de ofrecer la descarga `.webm`.
+- **Sincronización Firebase**: `syncToCloud()` con debounce (2.5 s) para no saturar Firestore; `mergeSessions()` ahora usa `startedAt`/`endedAt`/`updatedAt` (con fallback legacy); `syncFromCloud()` ya no sube `dataUrl` base64 a Firestore; cola `_pendingPush` cuando hay sync en curso.
+- **PDF y seguridad**: `exportReportPDF()` ahora usa `sc.dataUrl || sc.storageUrl` y escapa HTML (`escapeHtml`).
+- **Chunking de IA dinámico**: aumentado de 8 000 chars fijos a 40 000–120 000 chars según el proveedor para aprovechar modelos de contexto largo sin fragmentar reuniones.
+- **Detección de truncamiento** agregada también en consolidación multi-chunk e Informe Detallado.
+- **Service Worker**: eliminado el desregistro destructivo en `index.html`, caché actualizado a `v2.4.0` y excluidos endpoints de STT/IA.
+- **Codificación UTF-8** corregida en `core.js` y `manifest.json`.
+
+## [2.3.4] - 2026-09-21
 
 ### Added
 - **Toggle capturas automáticas** — checkbox en la card "Captura de Pantalla" para
