@@ -1,9 +1,9 @@
-﻿/* ============================================================
-   Productivity Monitor 2.0 - Core Module v2.0.0
-   Estado global, almacenamiento y utilidades
+/* ============================================================
+   Productivity Monitor 2.0 - Core Module v2.4.0
+   Estado global, almacenamiento, proveedores IA/STT y utilidades
    ============================================================ */
 
-const APP_VERSION = '2.3.4';
+const APP_VERSION = '2.4.0';
 
 // ===== Estado Global =====
 const App = {
@@ -23,8 +23,12 @@ const App = {
   privacyMode: false,
   isRecording: false,
   restoredSession: null,
-  screenshotsEnabled: true
+  screenshotsEnabled: true,
+  sttStats: { pending: 0, rateLimited: false, provider: 'groq' }
 };
+
+// Debounce timer para sincronización con Firestore
+let _cloudSyncTimer = null;
 
 // ===== Almacenamiento Local =====
 const Storage = {
@@ -47,7 +51,7 @@ const Storage = {
       localStorage.setItem(this.KEY, JSON.stringify(data));
     } catch (e) {
       console.error('Error guardando datos:', e);
-      showToast('âš ï¸ Error al guardar datos. El almacenamiento estÃ¡ lleno.', 'error');
+      showToast('⚠️ Error al guardar datos. El almacenamiento está lleno.', 'error');
     }
   },
 
@@ -63,18 +67,21 @@ const Storage = {
 
   addSession(session) {
     const sessions = this.getSessions();
-    sessions.unshift(session);
+    const now = Date.now();
+    sessions.unshift({ ...session, updatedAt: session.updatedAt || now });
     this.saveSessions(sessions);
-    this.syncToCloud();
+    this.syncToCloud(true);
   },
 
   updateSession(sessionId, updates) {
     const sessions = this.getSessions();
     const idx = sessions.findIndex(s => s.id === sessionId);
     if (idx !== -1) {
-      sessions[idx] = { ...sessions[idx], ...updates };
+      sessions[idx] = { ...sessions[idx], ...updates, updatedAt: Date.now() };
       this.saveSessions(sessions);
-      this.syncToCloud();
+      // Solo forzar sync inmediato si se cerró la sesión o se guardó resumen/informe
+      const immediate = updates.status === 'ended' || 'aiSummary' in updates || 'aiDetailedReport' in updates;
+      this.syncToCloud(immediate);
     }
   },
 
@@ -85,17 +92,17 @@ const Storage = {
   deleteSession(sessionId) {
     const sessions = this.getSessions().filter(s => s.id !== sessionId);
     this.saveSessions(sessions);
-    this.syncToCloud();
+    this.syncToCloud(true);
   },
 
   clearAll() {
     localStorage.removeItem(this.KEY);
     localStorage.removeItem(this.META_KEY);
     localStorage.removeItem('project_context');
-    this.syncToCloud();
+    this.syncToCloud(true);
   },
 
-  // ===== Contexto del Proyecto para Resumen IA =====
+  // ===== Contexto del Proyecto (Resumen IA + Transcripción en vivo) =====
   PROJECT_CONTEXT_KEY: 'project_context',
 
   getProjectContext() {
@@ -114,7 +121,101 @@ const Storage = {
     localStorage.removeItem(this.PROJECT_CONTEXT_KEY);
   },
 
-  // ===== Proveedor IA Configurable =====
+  // ===== Proveedor de Transcripción en Tiempo Real (STT) =====
+  STT_CONFIG_KEY: 'stt_provider_config',
+
+  STT_PROVIDERS: {
+    groq: {
+      name: 'Groq Whisper (gratis, VAD inteligente)',
+      models: [
+        { id: 'whisper-large-v3-turbo', name: 'Whisper Large v3 Turbo (rápido, $0.04/h)' },
+        { id: 'whisper-large-v3', name: 'Whisper Large v3 (máxima precisión)' }
+      ],
+      defaultModel: 'whisper-large-v3-turbo',
+      keyPlaceholder: 'gsk_...',
+      requiresKey: true,
+      streaming: false,
+      supportsDiarization: false
+    },
+    deepgram: {
+      name: 'Deepgram Nova-3 (WebSocket tiempo real)',
+      models: [
+        { id: 'nova-3', name: 'Nova-3 (recomendado, <300ms + diarización)' }
+      ],
+      defaultModel: 'nova-3',
+      keyPlaceholder: 'Token de Deepgram...',
+      requiresKey: true,
+      streaming: true,
+      supportsDiarization: true
+    },
+    webspeech: {
+      name: 'Web Speech API (navegador, sin API key)',
+      models: [
+        { id: 'browser', name: 'Reconocimiento nativo Chrome/Edge' }
+      ],
+      defaultModel: 'browser',
+      keyPlaceholder: 'No requiere API key',
+      requiresKey: false,
+      streaming: true,
+      supportsDiarization: false
+    }
+  },
+
+  getSTTConfig() {
+    const legacyGroqKey = localStorage.getItem('groq_api_key') || '';
+    try {
+      const saved = localStorage.getItem(this.STT_CONFIG_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        // Asegurar compatibilidad con groq_api_key legacy
+        if (parsed.provider === 'groq' && !parsed.apiKey && legacyGroqKey) {
+          parsed.apiKey = legacyGroqKey;
+        }
+        return {
+          provider: parsed.provider || (legacyGroqKey ? 'groq' : 'webspeech'),
+          model: parsed.model || (this.STT_PROVIDERS[parsed.provider]?.defaultModel || 'whisper-large-v3-turbo'),
+          apiKey: parsed.apiKey || '',
+          language: parsed.language || 'es',
+          diarize: parsed.diarize !== false,
+          useContextHints: parsed.useContextHints !== false,
+          keys: parsed.keys || (legacyGroqKey ? { groq: legacyGroqKey } : {})
+        };
+      }
+    } catch (e) {}
+
+    return {
+      provider: legacyGroqKey ? 'groq' : 'groq',
+      model: 'whisper-large-v3-turbo',
+      apiKey: legacyGroqKey,
+      language: 'es',
+      diarize: true,
+      useContextHints: true,
+      keys: legacyGroqKey ? { groq: legacyGroqKey } : {}
+    };
+  },
+
+  saveSTTConfig(config) {
+    const current = this.getSTTConfig();
+    const keys = { ...(current.keys || {}), ...(config.keys || {}) };
+    if (config.provider && config.apiKey !== undefined) {
+      keys[config.provider] = config.apiKey;
+    }
+    const merged = {
+      ...current,
+      ...config,
+      keys
+    };
+    localStorage.setItem(this.STT_CONFIG_KEY, JSON.stringify(merged));
+    // Mantener compatibilidad con código que lea groq_api_key
+    if (keys.groq) {
+      localStorage.setItem('groq_api_key', keys.groq);
+    } else if (config.provider === 'groq' && config.apiKey === '') {
+      localStorage.removeItem('groq_api_key');
+    }
+    return merged;
+  },
+
+  // ===== Proveedor IA Configurable (Resúmenes e Informes) =====
   AI_PROVIDER_KEY: 'ai_provider_config',
 
   AI_PROVIDERS: {
@@ -122,13 +223,15 @@ const Storage = {
       name: 'OpenRouter (gratuito)',
       url: 'https://openrouter.ai/api/v1/chat/completions',
       models: [
-        { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron Ultra 550B (gratis, 1M ctx)' },
-        { id: 'nvidia/nemotron-3-super-120b-a12b:free', name: 'Nemotron Super 120B (gratis, 262K ctx)' },
+        { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron Ultra 550B (gratis, contexto amplio)' },
+        { id: 'nvidia/nemotron-3.5-super-vl:free', name: 'Nemotron 3.5 Super VL (gratis)' },
+        { id: 'z-ai/glm-5.3:free', name: 'GLM-5.3 (gratis, contexto largo)' },
         { id: 'openrouter/auto', name: 'Auto (mejor modelo disponible)' },
-        { id: 'qwen/qwen3-next-80b-a3b-instruct:free', name: 'Qwen3 Next 80B (gratis)' }
+        { id: 'openrouter/free', name: 'Free Auto (fallback gratuito)' }
       ],
       defaultModel: 'nvidia/nemotron-3-ultra-550b-a55b:free',
       keyPlaceholder: 'sk-or-...',
+      contextLimitChars: 80000,
       headers: (key) => ({
         'Authorization': `Bearer ${key}`,
         'Content-Type': 'application/json',
@@ -137,31 +240,34 @@ const Storage = {
       })
     },
     openai: {
-      name: 'OpenAI (GPT-4o, GPT-4)',
+      name: 'OpenAI (GPT-6)',
       url: 'https://api.openai.com/v1/chat/completions',
       models: [
-        { id: 'gpt-4o', name: 'GPT-4o (recomendado)' },
-        { id: 'gpt-4o-mini', name: 'GPT-4o Mini (económico)' },
-        { id: 'gpt-4-turbo', name: 'GPT-4 Turbo' },
-        { id: 'gpt-3.5-turbo', name: 'GPT-3.5 Turbo' }
+        { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol (recomendado)' },
+        { id: 'gpt-6-luna', name: 'GPT-6 Luna (rápido y económico)' },
+        { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra (redacción)' },
+        { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra (análisis profundo)' }
       ],
-      defaultModel: 'gpt-4o',
+      defaultModel: 'gpt-6.2-sol',
       keyPlaceholder: 'sk-...',
+      contextLimitChars: 80000,
       headers: (key) => ({
         'Authorization': `Bearer ${key}`,
         'Content-Type': 'application/json'
       })
     },
     groq: {
-      name: 'Groq (rápido)',
+      name: 'Groq (ultra rápido)',
       url: 'https://api.groq.com/openai/v1/chat/completions',
       models: [
-        { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B' },
-        { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B (rápido)' },
-        { id: 'mixtral-8x7b-32768', name: 'Mixtral 8x7B' }
+        { id: 'openai/gpt-oss-120b', name: 'GPT-OSS 120B (alta calidad)' },
+        { id: 'openai/gpt-oss-20b', name: 'GPT-OSS 20B (ultra rápido)' },
+        { id: 'qwen/qwen3.8-27b', name: 'Qwen 3.8 27B (estructurado)' },
+        { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B (legacy)' }
       ],
-      defaultModel: 'llama-3.3-70b-versatile',
+      defaultModel: 'openai/gpt-oss-120b',
       keyPlaceholder: 'gsk_...',
+      contextLimitChars: 48000,
       headers: (key) => ({
         'Authorization': `Bearer ${key}`,
         'Content-Type': 'application/json'
@@ -171,12 +277,14 @@ const Storage = {
       name: 'Anthropic (Claude)',
       url: 'https://api.anthropic.com/v1/messages',
       models: [
-        { id: 'claude-sonnet-4-20250514', name: 'Claude Sonnet 4' },
-        { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku (rápido)' }
+        { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6 (recomendado)' },
+        { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5 (rápido)' },
+        { id: 'claude-opus-5-6', name: 'Claude Opus 5.6 (máxima calidad)' }
       ],
-      defaultModel: 'claude-sonnet-4-20250514',
+      defaultModel: 'claude-sonnet-5-6',
       keyPlaceholder: 'sk-ant-...',
       format: 'anthropic',
+      contextLimitChars: 120000,
       headers: (key) => ({
         'x-api-key': key,
         'Content-Type': 'application/json',
@@ -193,6 +301,7 @@ const Storage = {
       ],
       defaultModel: 'mistral-large-latest',
       keyPlaceholder: 'API key...',
+      contextLimitChars: 64000,
       headers: (key) => ({
         'Authorization': `Bearer ${key}`,
         'Content-Type': 'application/json'
@@ -204,6 +313,7 @@ const Storage = {
       models: [],
       defaultModel: '',
       keyPlaceholder: 'API key...',
+      contextLimitChars: 40000,
       headers: (key) => ({
         'Authorization': `Bearer ${key}`,
         'Content-Type': 'application/json'
@@ -231,15 +341,34 @@ const Storage = {
     }
   },
 
-  // Sincronizar con la nube si el usuario estÃ¡ autenticado
-  syncToCloud() {
-    if (typeof isLoggedIn === 'function' && isLoggedIn() && typeof pushToCloud === 'function') {
+  // Sincronizar con la nube con debounce (evita saturar Firestore en cada frase transcrita)
+  syncToCloud(immediate = false) {
+    if (typeof isLoggedIn !== 'function' || !isLoggedIn() || typeof pushToCloud !== 'function') {
+      return;
+    }
+    clearTimeout(_cloudSyncTimer);
+    if (immediate) {
+      _cloudSyncTimer = null;
       pushToCloud();
+    } else {
+      _cloudSyncTimer = setTimeout(() => {
+        _cloudSyncTimer = null;
+        pushToCloud();
+      }, 2500);
     }
   },
 
+  flushCloudSync() {
+    if (_cloudSyncTimer) {
+      clearTimeout(_cloudSyncTimer);
+      _cloudSyncTimer = null;
+      if (typeof isLoggedIn === 'function' && isLoggedIn() && typeof pushToCloud === 'function') {
+        pushToCloud();
+      }
+    }
+  },
 
-  // MÃ©tricas de almacenamiento
+  // Métricas de almacenamiento
   getUsage() {
     let total = 0;
     for (let i = 0; i < localStorage.length; i++) {
@@ -260,7 +389,7 @@ const Storage = {
     return Math.min(100, Math.round((usage / quota) * 100));
   },
 
-  // CompresiÃ³n de capturas
+  // Compresión de capturas
   compressScreenshot(dataUrl, maxWidth = 1280) {
     return new Promise((resolve) => {
       const img = new Image();
@@ -278,6 +407,58 @@ const Storage = {
     });
   }
 };
+
+// ===== Extracción de vocabulario del Contexto del Proyecto para STT =====
+// Extrae términos clave, correcciones fonéticas y nombres de equipo desde el texto libre
+// de "Contexto del Proyecto" para usarlos como:
+//   - `prompt` en Groq Whisper (vocabulario + continuidad)
+//   - `keyterm` en Deepgram Nova-3 (multi-parámetro ?keyterm=...)
+function extractSTTContextHints(rawContext) {
+  const text = (rawContext || Storage.getProjectContext() || '').trim();
+  if (!text) return { keyterms: [], whisperGlossary: '' };
+
+  const terms = new Set();
+  const lines = text.split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Formato corrección fonética: ... → Término Correcto
+    const arrowMatch = line.match(/[→>-]{1,2}\s*([A-Za-zÁÉÍÓÚáéíóúÑñ0-9][A-Za-zÁÉÍÓÚáéíóúÑñ0-9\s./-]{1,38})/);
+    if (arrowMatch) {
+      const target = arrowMatch[1].replace(/\(.*?\)/g, '').trim();
+      if (target.length >= 2 && target.length <= 35) terms.add(target);
+      continue;
+    }
+
+    // Formato lista "Término: descripción" o "- Nombre (alias): rol"
+    const kvMatch = line.match(/^[-•*]?\s*([A-Za-zÁÉÍÓÚáéíóúÑñ0-9][A-Za-zÁÉÍÓÚáéíóúÑñ0-9\s/+.-]{1,32}?)(?:\s*\([^)]*\))?\s*:/);
+    if (kvMatch) {
+      const key = kvMatch[1].trim();
+      const upper = key.toUpperCase();
+      // Ignorar encabezados de sección del bloque
+      if (!['GLOSARIO', 'GLOSARIO TÉCNICO', 'EQUIPO', 'EQUIPO DEL PROYECTO', 'CORRECCIONES', 'CORRECCIONES FONÉTICAS', 'REGLAS', 'REGLAS DE NEGOCIO CLAVE', 'STREAMS DEL PROYECTO', 'CONTEXTO', 'CONTEXTO DEL PROYECTO', 'PROYECTO'].includes(upper)) {
+        if (key.length >= 2 && key.length <= 30) terms.add(key);
+      }
+    }
+  }
+
+  // Fallback: si el usuario pegó texto separado por comas/espacios sin formato "clave: valor"
+  if (terms.size === 0) {
+    const matches = text.match(/\b[A-ZÁÉÍÓÚÑ][a-zA-ZÁÉÍÓÚáéíóúÑñ0-9-]{2,}\b/g) || [];
+    matches.slice(0, 25).forEach(m => terms.add(m));
+  }
+
+  const keyterms = Array.from(terms).slice(0, 40);
+  // Whisper acepta ~224 tokens en `prompt`: mantener el glosario corto (~320 chars)
+  // para dejar espacio al texto previo del chunk anterior.
+  const whisperGlossary = keyterms.length > 0
+    ? keyterms.join(', ').slice(0, 320)
+    : text.replace(/\s+/g, ' ').slice(0, 280);
+
+  return { keyterms, whisperGlossary };
+}
 
 // ===== Utilidades =====
 function generateId() {
@@ -320,7 +501,7 @@ function showToast(message, type = 'success') {
   if (!toast) return;
   toast.textContent = message;
   toast.className = `toast show ${type}`;
-  setTimeout(() => toast.classList.remove('show'), 3000);
+  setTimeout(() => toast.classList.remove('show'), 3200);
 }
 
 // Notificaciones del sistema
@@ -337,7 +518,7 @@ function showSystemNotification(title, body) {
   }
 }
 
-// ===== NavegaciÃ³n =====
+// ===== Navegación =====
 function switchView(viewName) {
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -362,6 +543,7 @@ function switchView(viewName) {
   if (viewName === 'data') {
     updateStorageIndicator();
     if (typeof initGroqKeyUI === 'function') initGroqKeyUI();
+    if (typeof initSTTProviderUI === 'function') initSTTProviderUI();
     if (typeof initProjectContextUI === 'function') initProjectContextUI();
     if (typeof initAIProviderUI === 'function') initAIProviderUI();
   }
@@ -390,7 +572,7 @@ function closeSidebar() {
 function getTypeLabel(type) {
   const labels = {
     work: 'Trabajo',
-    meeting: 'ReuniÃ³n',
+    meeting: 'Reunión',
     individual: 'Individual',
     study: 'Estudio'
   };

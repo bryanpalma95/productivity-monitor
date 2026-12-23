@@ -10,6 +10,7 @@ let firebaseDB = null;
 let firebaseStorage = null;
 let firebaseUser = null;
 let syncInProgress = false;
+let _pendingPush = false;
 
 function initFirebase() {
   if (typeof firebase === 'undefined') {
@@ -176,28 +177,32 @@ function getCloudRef() {
   return firebaseDB.collection('users').doc(firebaseUser.uid).collection('data').doc('sessions');
 }
 
+// Serializar sesiones sin dataUrl base64 (evita superar el límite de 1 MB por doc en Firestore)
+function sanitizeSessionsForCloud(sessions) {
+  return (sessions || []).map(s => ({
+    ...s,
+    screenshots: (s.screenshots || []).map(sc => ({
+      id: sc.id,
+      timestamp: sc.timestamp,
+      ...(sc.storageUrl ? { storageUrl: sc.storageUrl } : {})
+    }))
+  }));
+}
+
 // Subir todas las sesiones locales a la nube
-// Las capturas con dataUrl (base64) se omiten — solo se suben las storageUrl.
-// Esto evita superar el límite de 1 MB por documento de Firestore.
 async function pushToCloud() {
-  if (!firebaseUser || !firebaseDB || syncInProgress) return false;
+  if (!firebaseUser || !firebaseDB) return false;
+  if (syncInProgress) {
+    _pendingPush = true;
+    return false;
+  }
   syncInProgress = true;
   try {
     const sessions = Storage.getSessions();
     const ref = getCloudRef();
     if (!ref) return false;
 
-    // Serializar sesiones sin los dataUrl base64 (pueden superar 1 MB en Firestore)
-    const sessionsSafe = sessions.map(s => ({
-      ...s,
-      screenshots: (s.screenshots || []).map(sc => ({
-        id: sc.id,
-        timestamp: sc.timestamp,
-        // storageUrl = URL de Firebase Storage (segura para Firestore)
-        // dataUrl = base64 local (NO se sube a Firestore)
-        ...(sc.storageUrl ? { storageUrl: sc.storageUrl } : {})
-      }))
-    }));
+    const sessionsSafe = sanitizeSessionsForCloud(sessions);
 
     await ref.set({
       sessions: sessionsSafe,
@@ -210,6 +215,10 @@ async function pushToCloud() {
     return false;
   } finally {
     syncInProgress = false;
+    if (_pendingPush) {
+      _pendingPush = false;
+      pushToCloud();
+    }
   }
 }
 
@@ -223,7 +232,7 @@ async function syncFromCloud() {
 
     const doc = await ref.get();
     if (!doc.exists) {
-      // No hay datos en la nube, subir los locales
+      syncInProgress = false;
       await pushToCloud();
       return true;
     }
@@ -232,15 +241,14 @@ async function syncFromCloud() {
     const cloudSessions = cloudData.sessions || [];
     const localSessions = Storage.getSessions();
 
-    // Fusionar por ID (la nube tiene prioridad si existe, pero conserva las locales nuevas)
     const merged = mergeSessions(localSessions, cloudSessions);
 
-    // Guardar fusionadas localmente
+    // Guardar fusionadas localmente (conservando dataUrl local)
     Storage.saveSessions(merged);
 
-    // Subir la versión fusionada a la nube
+    // Subir versión saneada (sin dataUrl base64) a Firestore
     await ref.set({
-      sessions: merged,
+      sessions: sanitizeSessionsForCloud(merged),
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     });
 
@@ -252,28 +260,38 @@ async function syncFromCloud() {
     return false;
   } finally {
     syncInProgress = false;
+    if (_pendingPush) {
+      _pendingPush = false;
+      pushToCloud();
+    }
   }
 }
 
-// Fusionar sesiones locales y de la nube por ID
+// Fusionar sesiones locales y de la nube por ID (compatibilidad startedAt/endedAt y legacy startTime/endTime)
 function mergeSessions(local, cloud) {
   const map = new Map();
-  // Primero las locales
   local.forEach(s => map.set(s.id, s));
-  // Luego las de la nube (sobrescriben si el ID existe, agregan si no)
   cloud.forEach(s => {
     if (map.has(s.id)) {
-      // Si ambas existen, tomar la más reciente
       const localS = map.get(s.id);
-      const localTime = localS.updatedAt || localS.endTime || localS.startTime || 0;
-      const cloudTime = s.updatedAt || s.endTime || s.startTime || 0;
-      if (cloudTime > localTime) map.set(s.id, s);
+      const localTime = localS.updatedAt || localS.endedAt || localS.startedAt || localS.endTime || localS.startTime || 0;
+      const cloudTime = s.updatedAt || s.endedAt || s.startedAt || s.endTime || s.startTime || 0;
+      if (cloudTime > localTime) {
+        // Conservar dataUrl locales de capturas si la nube no los tiene
+        const localScMap = new Map((localS.screenshots || []).map(sc => [sc.id, sc]));
+        const mergedScreenshots = (s.screenshots || []).map(sc => {
+          const prev = localScMap.get(sc.id);
+          return (!sc.dataUrl && prev?.dataUrl) ? { ...sc, dataUrl: prev.dataUrl } : sc;
+        });
+        map.set(s.id, { ...s, screenshots: mergedScreenshots });
+      }
     } else {
       map.set(s.id, s);
     }
   });
-  // Ordenar por fecha de inicio descendente
-  return Array.from(map.values()).sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
+  return Array.from(map.values()).sort((a, b) =>
+    (b.startedAt || b.startTime || 0) - (a.startedAt || a.startTime || 0)
+  );
 }
 
 // ===== UI de autenticación =====

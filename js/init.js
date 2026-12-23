@@ -10,8 +10,10 @@ function initApp() {
 
   // Inyectar versión dinámica en el header — fuente de verdad: APP_VERSION en core.js
   const versionEl = document.getElementById('app-version-display');
-  if (versionEl && typeof APP_VERSION !== 'undefined') {
-    versionEl.textContent = 'v' + APP_VERSION;
+  const versionMobileEl = document.getElementById('app-version-display-mobile');
+  if (typeof APP_VERSION !== 'undefined') {
+    if (versionEl) versionEl.textContent = 'v' + APP_VERSION;
+    if (versionMobileEl) versionMobileEl.textContent = 'v' + APP_VERSION;
   }
 
   // Mostrar guía de primera vez si no la ha visto
@@ -33,10 +35,13 @@ function initApp() {
     }, 5000);
   }
 
-  // Detectar cierre de pestaña para guardar sesión activa
+  // Detectar cierre de pestaña para guardar sesión activa y vaciar sync pendiente
   window.addEventListener('beforeunload', () => {
     if (App.currentSession) {
       saveActiveSessionMeta(App.currentSession.id);
+    }
+    if (typeof Storage.flushCloudSync === 'function') {
+      Storage.flushCloudSync();
     }
   });
 
@@ -372,6 +377,206 @@ function _updateOnboardingUI() {
   if (finish) finish.style.display = _onboardingStep === _ONBOARDING_TOTAL ? 'inline-flex' : 'none';
 }
 
+// ===== Proveedor STT (Transcripción en Tiempo Real) — UI =====
+function initSTTProviderUI() {
+  const select = document.getElementById('sttProviderSelect');
+  if (!select) return;
+
+  const cfg = Storage.getSTTConfig();
+  select.value = cfg.provider || 'groq';
+  _populateSTTModels(select.value, cfg.model);
+  _updateSTTProviderFields(select.value, cfg);
+
+  const langSelect = document.getElementById('sttLanguageSelect');
+  if (langSelect) langSelect.value = cfg.language || 'es';
+
+  const contextToggle = document.getElementById('sttUseContextHints');
+  if (contextToggle) contextToggle.checked = cfg.useContextHints !== false;
+
+  const diarizeToggle = document.getElementById('sttDiarizeToggle');
+  if (diarizeToggle) diarizeToggle.checked = cfg.diarize !== false;
+
+  _renderSTTStatus(cfg);
+}
+
+function onSTTProviderChange() {
+  const provider = document.getElementById('sttProviderSelect')?.value || 'groq';
+  const cfg = Storage.getSTTConfig();
+  const def = Storage.STT_PROVIDERS[provider];
+  _populateSTTModels(provider, def?.defaultModel || '');
+  _updateSTTProviderFields(provider, cfg);
+}
+
+function _populateSTTModels(provider, selectedModel) {
+  const select = document.getElementById('sttModelSelect');
+  if (!select) return;
+  const def = Storage.STT_PROVIDERS[provider];
+  const models = def?.models || [];
+  select.innerHTML = models.map(m =>
+    `<option value="${m.id}" ${m.id === selectedModel ? 'selected' : ''}>${escapeHtml(m.name)}</option>`
+  ).join('');
+}
+
+function _updateSTTProviderFields(provider, cfg) {
+  const def = Storage.STT_PROVIDERS[provider];
+  const keyGroup = document.getElementById('sttKeyGroup');
+  const keyInput = document.getElementById('sttApiKeyInput');
+  const keyLabel = document.getElementById('sttKeyProviderLabel');
+  const modelGroup = document.getElementById('sttModelGroup');
+  const diarizeGroup = document.getElementById('sttDiarizeGroup');
+
+  if (keyGroup) keyGroup.style.display = def?.requiresKey ? 'block' : 'none';
+  if (modelGroup) modelGroup.style.display = provider === 'webspeech' ? 'none' : 'block';
+  if (diarizeGroup) diarizeGroup.style.display = def?.supportsDiarization ? 'flex' : 'none';
+  if (keyLabel) keyLabel.textContent = provider === 'deepgram' ? 'Deepgram' : provider === 'groq' ? 'Groq' : '';
+
+  if (keyInput) {
+    keyInput.placeholder = def?.keyPlaceholder || 'API key...';
+    keyInput.value = cfg.keys?.[provider] || (cfg.provider === provider ? cfg.apiKey : '') || '';
+  }
+}
+
+function _renderSTTStatus(cfg) {
+  const statusEl = document.getElementById('sttProviderStatus');
+  if (!statusEl) return;
+  const provider = cfg.provider || 'groq';
+  const def = Storage.STT_PROVIDERS[provider];
+  const key = cfg.keys?.[provider] || (cfg.provider === provider ? cfg.apiKey : '') || '';
+
+  if (provider === 'webspeech') {
+    statusEl.innerHTML = '<i class="fas fa-info-circle"></i> Usando <strong>Web Speech API</strong> (sin API key; solo micrófono).';
+  } else if (key) {
+    statusEl.innerHTML = `<i class="fas fa-check-circle" style="color:var(--success)"></i> Activo: <strong>${escapeHtml(def?.name || provider)}</strong> · ${escapeHtml(cfg.model || def?.defaultModel || '')}`;
+  } else {
+    statusEl.innerHTML = `<i class="fas fa-exclamation-circle" style="color:var(--warning)"></i> Falta API key para <strong>${escapeHtml(def?.name || provider)}</strong> — usará Web Speech API como fallback.`;
+  }
+}
+
+function toggleSTTKeyVisibility() {
+  const input = document.getElementById('sttApiKeyInput');
+  const icon = document.getElementById('sttKeyEyeIcon');
+  if (!input) return;
+  if (input.type === 'password') {
+    input.type = 'text';
+    if (icon) icon.className = 'fas fa-eye-slash';
+  } else {
+    input.type = 'password';
+    if (icon) icon.className = 'fas fa-eye';
+  }
+}
+
+function saveSTTProviderUI() {
+  const provider = document.getElementById('sttProviderSelect')?.value || 'groq';
+  const model = document.getElementById('sttModelSelect')?.value || Storage.STT_PROVIDERS[provider]?.defaultModel || '';
+  const language = document.getElementById('sttLanguageSelect')?.value || 'es';
+  const apiKey = (document.getElementById('sttApiKeyInput')?.value || '').trim();
+  const useContextHints = document.getElementById('sttUseContextHints')?.checked !== false;
+  const diarize = document.getElementById('sttDiarizeToggle')?.checked !== false;
+
+  const def = Storage.STT_PROVIDERS[provider];
+  if (def?.requiresKey && !apiKey) {
+    showToast(`⚠️ Ingresa una API key para ${provider === 'deepgram' ? 'Deepgram' : 'Groq'}`, 'error');
+    return;
+  }
+
+  const saved = Storage.saveSTTConfig({
+    provider,
+    model,
+    language,
+    apiKey: def?.requiresKey ? apiKey : '',
+    useContextHints,
+    diarize,
+    keys: def?.requiresKey ? { [provider]: apiKey } : {}
+  });
+
+  _renderSTTStatus(saved);
+  if (typeof handleAudioSourceChange === 'function') handleAudioSourceChange();
+  showToast(`✅ Motor de transcripción guardado: ${def?.name || provider}`);
+}
+
+function clearSTTKeyUI() {
+  const provider = document.getElementById('sttProviderSelect')?.value || 'groq';
+  const cfg = Storage.getSTTConfig();
+  const keys = { ...(cfg.keys || {}) };
+  delete keys[provider];
+  const saved = Storage.saveSTTConfig({
+    apiKey: cfg.provider === provider ? '' : cfg.apiKey,
+    keys
+  });
+  const keyInput = document.getElementById('sttApiKeyInput');
+  if (keyInput) keyInput.value = '';
+  _renderSTTStatus(saved);
+  showToast(`🗑️ Key de ${provider} eliminada`);
+}
+
+async function testSTTConnection() {
+  const provider = document.getElementById('sttProviderSelect')?.value || 'groq';
+  const apiKey = (document.getElementById('sttApiKeyInput')?.value || '').trim();
+  const statusEl = document.getElementById('sttProviderStatus');
+
+  if (provider === 'webspeech') {
+    const supported = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+    if (statusEl) {
+      statusEl.innerHTML = supported
+        ? '<i class="fas fa-check-circle" style="color:var(--success)"></i> Web Speech API soportada por tu navegador.'
+        : '<i class="fas fa-times-circle" style="color:var(--error)"></i> Tu navegador no soporta Web Speech API. Usa Chrome o Edge.';
+    }
+    return;
+  }
+
+  if (!apiKey) {
+    showToast('⚠️ Ingresa una API key primero', 'error');
+    return;
+  }
+
+  if (statusEl) statusEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Probando conexión...';
+
+  try {
+    if (provider === 'groq') {
+      const res = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: { 'Authorization': `Bearer ${apiKey}` }
+      });
+      if (res.ok) {
+        if (statusEl) statusEl.innerHTML = '<i class="fas fa-check-circle" style="color:var(--success)"></i> Conexión con Groq OK — Whisper disponible.';
+        showToast('✅ Groq conectado');
+      } else {
+        if (statusEl) statusEl.innerHTML = `<i class="fas fa-times-circle" style="color:var(--error)"></i> Error Groq (${res.status}) — revisa tu API key.`;
+        showToast(`❌ Error Groq ${res.status}`, 'error');
+      }
+      return;
+    }
+
+    if (provider === 'deepgram') {
+      const model = document.getElementById('sttModelSelect')?.value || 'nova-3';
+      const url = `wss://api.deepgram.com/v1/listen?model=${encodeURIComponent(model)}&language=es`;
+      await new Promise((resolve, reject) => {
+        const ws = new WebSocket(url, ['token', apiKey]);
+        const timer = setTimeout(() => {
+          try { ws.close(); } catch (e) {}
+          reject(new Error('Tiempo de espera agotado'));
+        }, 6000);
+        ws.onopen = () => {
+          clearTimeout(timer);
+          try {
+            ws.send(JSON.stringify({ type: 'CloseStream' }));
+            ws.close();
+          } catch (e) {}
+          resolve();
+        };
+        ws.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error('Key inválida o conexión rechazada'));
+        };
+      });
+      if (statusEl) statusEl.innerHTML = '<i class="fas fa-check-circle" style="color:var(--success)"></i> Conexión WebSocket con Deepgram Nova-3 OK.';
+      showToast('✅ Deepgram conectado');
+    }
+  } catch (err) {
+    if (statusEl) statusEl.innerHTML = `<i class="fas fa-times-circle" style="color:var(--error)"></i> Error: ${escapeHtml(err.message)}`;
+    showToast('❌ Error probando conexión', 'error');
+  }
+}
+
 // ===== Proveedor IA — UI =====
 function initAIProviderUI() {
   const config = Storage.getAIProviderConfig();
@@ -414,11 +619,25 @@ function _populateAIModels(provider, selectedModel) {
   }
 
   select.style.display = 'block';
-  if (customInput) customInput.style.display = 'none';
-
+  const known = providerDef.models.some(m => m.id === selectedModel);
   select.innerHTML = providerDef.models.map(m =>
-    `<option value="${m.id}" ${m.id === selectedModel ? 'selected' : ''}>${m.name}</option>`
-  ).join('');
+    `<option value="${m.id}" ${m.id === selectedModel ? 'selected' : ''}>${escapeHtml(m.name)}</option>`
+  ).join('') + `<option value="__custom__" ${selectedModel && !known ? 'selected' : ''}>Otro modelo (escribir ID manualmente)</option>`;
+
+  select.onchange = () => {
+    if (customInput) {
+      customInput.style.display = select.value === '__custom__' ? 'block' : 'none';
+    }
+  };
+
+  if (customInput) {
+    if (selectedModel && !known) {
+      customInput.style.display = 'block';
+      customInput.value = selectedModel;
+    } else {
+      customInput.style.display = 'none';
+    }
+  }
 }
 
 function _toggleCustomUrlField(provider) {
@@ -446,7 +665,7 @@ function saveAIProviderUI() {
   const keyInput = document.getElementById('aiProviderKeyInput');
   const customUrl = document.getElementById('aiCustomUrl');
 
-  const model = (provider === 'custom' || modelSelect?.style.display === 'none')
+  const model = (provider === 'custom' || modelSelect?.style.display === 'none' || modelSelect?.value === '__custom__')
     ? (modelCustom?.value || '').trim()
     : (modelSelect?.value || '');
 
@@ -474,7 +693,7 @@ async function testAIProviderConnection() {
   const customUrl = document.getElementById('aiCustomUrl');
   const status = document.getElementById('aiProviderStatus');
 
-  const model = (provider === 'custom' || modelSelect?.style.display === 'none')
+  const model = (provider === 'custom' || modelSelect?.style.display === 'none' || modelSelect?.value === '__custom__')
     ? (modelCustom?.value || '').trim()
     : (modelSelect?.value || '');
 

@@ -177,8 +177,8 @@ function exportReportPDF(sessionId) {
         <tr><th>Título</th><th>Tipo</th><th>Inicio</th><th>Duración</th><th>Transcripciones</th><th>Capturas</th></tr>
         ${sessions.map(s => `
           <tr>
-            <td>${s.title}</td>
-            <td>${getTypeLabel(s.type)}</td>
+            <td>${escapeHtml(s.title)}</td>
+            <td>${escapeHtml(getTypeLabel(s.type))}</td>
             <td>${formatDateTime(s.startedAt)}</td>
             <td>${formatDuration(s.duration || 0)}</td>
             <td>${s.transcripts ? s.transcripts.length : 0}</td>
@@ -189,21 +189,25 @@ function exportReportPDF(sessionId) {
 
       ${sessions.map(s => `
         <div class="session">
-          <h3>${s.title}</h3>
-          <p><strong>Tipo:</strong> ${getTypeLabel(s.type)} | <strong>Inicio:</strong> ${formatDateTime(s.startedAt)} | <strong>Duración:</strong> ${formatDuration(s.duration || 0)}</p>
+          <h3>${escapeHtml(s.title)}</h3>
+          <p><strong>Tipo:</strong> ${escapeHtml(getTypeLabel(s.type))} | <strong>Inicio:</strong> ${formatDateTime(s.startedAt)} | <strong>Duración:</strong> ${formatDuration(s.duration || 0)}</p>
           ${s.transcripts && s.transcripts.length > 0 ? `
             <h4>Transcripciones:</h4>
-            ${s.transcripts.map(t => `<div class="transcript">[${formatTime(t.timestamp)}] ${t.text}</div>`).join('')}
+            ${s.transcripts.map(t => `<div class="transcript">[${formatTime(t.timestamp)}] ${escapeHtml(t.text)}</div>`).join('')}
           ` : ''}
           ${s.screenshots && s.screenshots.length > 0 ? `
             <h4>Capturas (${s.screenshots.length}):</h4>
             <div class="screenshot-grid-pdf">
-              ${s.screenshots.map(sc => `
+              ${s.screenshots.map(sc => {
+                const imgSrc = sc.dataUrl || sc.storageUrl || '';
+                if (!imgSrc) return '';
+                return `
                 <div class="screenshot-pdf">
-                  <img src="${sc.dataUrl}" alt="Captura">
+                  <img src="${escapeHtml(imgSrc)}" alt="Captura">
                   <div class="screenshot-time-pdf">${formatDateTime(sc.timestamp)}</div>
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           ` : ''}
         </div>
@@ -316,8 +320,14 @@ function exportJSON() {
 }
 
 // ===== Resumen IA =====
-const AI_CHUNK_SIZE = 8000;
+const AI_CHUNK_SIZE = 48000;
 const AI_MAX_CHUNKS = 20;
+
+function getEffectiveAIChunkSize() {
+  const cfg = Storage.getAIProviderConfig();
+  const def = Storage.AI_PROVIDERS[cfg.provider];
+  return def?.contextLimitChars || AI_CHUNK_SIZE;
+}
 
 // Función central de llamada a IA — usa la config del proveedor seleccionado por el usuario.
 // Compatible con OpenAI, OpenRouter, Groq, Mistral (formato OpenAI) y Anthropic (formato propio).
@@ -393,7 +403,7 @@ function cleanTranscriptsForAI(transcripts) {
     /^ok\.?$/i,
     /^sí\.?$/i,
     /^no\.?$/i,
-    /^\.{1,3}$/,
+    /^\.{1,5}$/,
     /^¿?qué\??\.?$/i,
     /^claro\.?$/i,
     /^perfecto\.?$/i,
@@ -401,23 +411,23 @@ function cleanTranscriptsForAI(transcripts) {
     /^de acuerdo\.?$/i,
   ];
 
+  // Ordenar cronológicamente antes de limpiar/deduplicar
+  const sorted = [...(transcripts || [])].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+
   let lastText = null;
-  return transcripts.filter(t => {
+  return sorted.filter(t => {
     const text = (t.text || '').trim();
 
-    // Descartar vacíos o demasiado cortos
     if (text.length < 3) return false;
+    if (typeof isWhisperHallucination === 'function' && isWhisperHallucination(text)) return false;
 
-    // Las entradas del sistema [🔊] siempre pasan sin filtro
-    if (text.startsWith('[🔊]')) {
+    if (text.startsWith('[🔊]') || text.startsWith('[🔊 ·')) {
+      if (text === lastText) return false;
       lastText = text;
       return true;
     }
 
-    // Descartar ruido de fondo conocido
     if (NOISE_PATTERNS.some(p => p.test(text))) return false;
-
-    // Descartar repetición consecutiva exacta
     if (text === lastText) return false;
 
     lastText = text;
@@ -489,8 +499,8 @@ async function generateAISummary(sessionId, forceRegenerate = false) {
   // Limpiar ruido antes de chunking — filtra "Gracias." ×50, repeticiones, etc.
   const cleanedTranscripts = cleanTranscriptsForAI(transcripts);
 
-  // Dividir la transcripción limpia en fragmentos
-  const chunks = splitTranscriptIntoChunks(cleanedTranscripts, AI_CHUNK_SIZE);
+  // Dividir la transcripción limpia en fragmentos adaptados al contexto del modelo activo
+  const chunks = splitTranscriptIntoChunks(cleanedTranscripts, getEffectiveAIChunkSize());
   const chunksToProcess = chunks.slice(0, AI_MAX_CHUNKS);
   const totalChunks = chunks.length;
   const isTruncated = totalChunks > AI_MAX_CHUNKS;
@@ -715,9 +725,14 @@ ${combinedSummaries}`
         }
       ]);
 
-      window._lastAISummary = { text: finalSummary, sessionId };
-      Storage.updateSession(sessionId, { aiSummary: finalSummary, aiSummaryDate: Date.now() });
-      renderAISummaryResult(body, session.id, finalSummary);
+      const isTruncatedFinal = !finalSummary.includes('Generado automáticamente') && !finalSummary.includes('Productivity Monitor');
+      const finalOut = isTruncatedFinal
+        ? finalSummary + '\n\n---\n⚠️ *El resumen puede estar incompleto. El modelo alcanzó su límite de tokens. Prueba regenerar o elegir un modelo con mayor salida.*'
+        : finalSummary;
+
+      window._lastAISummary = { text: finalOut, sessionId };
+      Storage.updateSession(sessionId, { aiSummary: finalOut, aiSummaryDate: Date.now() });
+      renderAISummaryResult(body, session.id, finalOut, false, 'summary');
 
   } catch (err) {
     console.error('Error generando resumen IA:', err);
@@ -743,7 +758,7 @@ ${combinedSummaries}`
 }
 
 // ===== Informe Detallado =====
-async function generateDetailedReport(sessionId) {
+async function generateDetailedReport(sessionId, forceRegenerate = false) {
   const session = Storage.getSession(sessionId);
   if (!session) return;
 
@@ -762,6 +777,13 @@ async function generateDetailedReport(sessionId) {
   modal.style.display = 'flex';
   title.textContent = 'Informe Detallado';
 
+  // Mostrar informe guardado si existe y no se fuerza regenerar
+  if (!forceRegenerate && session.aiDetailedReport) {
+    window._lastAISummary = { text: session.aiDetailedReport, sessionId };
+    renderAISummaryResult(body, session.id, session.aiDetailedReport, true, 'detailed');
+    return;
+  }
+
   body.innerHTML = `
     <div class="ai-summary">
       <div class="ai-loading">
@@ -776,7 +798,7 @@ async function generateDetailedReport(sessionId) {
   const screenshots = session.screenshots || [];
   const sessionDate = session.startedAt ? formatDateTime(session.startedAt) : 'Desconocida';
   const cleanedTranscripts = cleanTranscriptsForAI(transcripts);
-  const chunks = splitTranscriptIntoChunks(cleanedTranscripts, AI_CHUNK_SIZE);
+  const chunks = splitTranscriptIntoChunks(cleanedTranscripts, getEffectiveAIChunkSize());
   const chunksToProcess = chunks.slice(0, AI_MAX_CHUNKS);
   const totalChunks = chunks.length;
   const isTruncated = totalChunks > AI_MAX_CHUNKS;
@@ -880,8 +902,14 @@ ${transcriptText || 'Sin transcripciones disponibles'}`
       }
     ]);
 
-    window._lastAISummary = { text: report, sessionId };
-    renderAISummaryResult(body, session.id, report);
+    const isTruncatedReport = !report.includes('Productivity Monitor') && !report.includes('Informe detallado');
+    const reportOut = isTruncatedReport
+      ? report + '\n\n---\n⚠️ *El informe puede estar incompleto. El modelo alcanzó su límite de tokens. Prueba regenerar o usar un modelo con mayor salida.*'
+      : report;
+
+    window._lastAISummary = { text: reportOut, sessionId };
+    Storage.updateSession(sessionId, { aiDetailedReport: reportOut, aiDetailedReportDate: Date.now() });
+    renderAISummaryResult(body, session.id, reportOut, false, 'detailed');
 
   } catch (err) {
     console.error('Error generando informe detallado:', err);
@@ -931,8 +959,12 @@ function renderMarkdown(text) {
     // Listas
     .replace(/^- \*\*(.+?)\*\*: (.+)$/gm, '<li><strong>$1</strong>: $2</li>')
     .replace(/^- (.+)$/gm, '<li>$1</li>')
+    // Listas numeradas
+    .replace(/^\d+\.\s+(.+)$/gm, '<li class="ai-ol-item">$1</li>')
     // Envolver <li> consecutivos en <ul>
     .replace(/(<li[\s\S]*?<\/li>(\n<li[\s\S]*?<\/li>)*)/g, '<ul class="ai-list">$1</ul>')
+    // Código inline (etiquetas como `[Decisión]`)
+    .replace(/`([^`]+)`/g, '<code class="ai-tag">$1</code>')
     // Bold e italic
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.+?)\*/g, '<em>$1</em>')
@@ -946,21 +978,30 @@ function renderMarkdown(text) {
     .replace(/\n{3,}/g, '\n\n');
 }
 
-// Función para renderizar el resultado del resumen IA
-function renderAISummaryResult(body, sessionId, summary, fromCache = false) {
+// Función para renderizar el resultado del resumen IA o informe detallado
+function renderAISummaryResult(body, sessionId, summary, fromCache = false, reportType = 'summary') {
   const session = Storage.getSession(sessionId);
-  const summaryDate = session?.aiSummaryDate ? formatDateTime(session.aiSummaryDate) : '';
+  const isDetailed = reportType === 'detailed';
+  const savedDateRaw = isDetailed ? session?.aiDetailedReportDate : session?.aiSummaryDate;
+  const summaryDate = savedDateRaw ? formatDateTime(savedDateRaw) : '';
   const cacheNote = fromCache && summaryDate
-    ? `<span class="ai-cache-badge" title="Resumen guardado — generado el ${summaryDate}"><i class="fas fa-bolt"></i> Guardado · ${summaryDate}</span>`
+    ? `<span class="ai-cache-badge" title="Guardado — generado el ${summaryDate}"><i class="fas fa-bolt"></i> Guardado · ${summaryDate}</span>`
     : '';
+  const aiCfg = Storage.getAIProviderConfig();
+  const providerLabel = escapeHtml(aiCfg.provider || 'openrouter');
+  const modelLabel = escapeHtml((aiCfg.model || 'auto').split('/').pop());
+  const heading = isDetailed ? 'Informe detallado generado' : 'Resumen generado';
+  const regenerateCall = isDetailed
+    ? `generateDetailedReport('${sessionId}', true)`
+    : `generateAISummary('${sessionId}', true)`;
 
   body.innerHTML = `
     <div class="ai-summary">
       <div class="ai-result">
-        <h4><i class="fas fa-robot"></i> Resumen generado</h4>
+        <h4><i class="fas fa-robot"></i> ${heading}</h4>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
           <div class="ai-model-badge" title="Proveedor IA configurado en Mis Datos">
-            <i class="fas fa-microchip"></i> ${Storage.getAIProviderConfig().provider} / ${Storage.getAIProviderConfig().model?.split('/').pop() || 'auto'}
+            <i class="fas fa-microchip"></i> ${providerLabel} / ${modelLabel}
           </div>
           ${cacheNote}
         </div>
@@ -973,7 +1014,7 @@ function renderAISummaryResult(body, sessionId, summary, fromCache = false) {
         <button class="btn btn-secondary" onclick="downloadAISummary('${sessionId}')">
           <i class="fas fa-download"></i> Descargar
         </button>
-        <button class="btn btn-primary" onclick="generateAISummary('${sessionId}', true)">
+        <button class="btn btn-primary" onclick="${regenerateCall}">
           <i class="fas fa-redo"></i> Regenerar
         </button>
         <button class="btn btn-secondary" onclick="closeModal()">

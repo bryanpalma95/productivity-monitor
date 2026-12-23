@@ -5,51 +5,85 @@
     <p>Gestiona tus datos almacenados en el navegador</p>
   </div>
 
-  <!-- Configuración de Transcripción -->
+  <!-- Configuración de Transcripción en Tiempo Real (Multi-proveedor STT) -->
   <div class="card">
-    <h3><i class="fas fa-microphone-alt"></i> Transcripción de Audio</h3>
+    <h3><i class="fas fa-microphone-alt"></i> Transcripción de Audio (Motor STT)</h3>
     <p style="color:var(--text-secondary);font-size:0.9rem;margin-bottom:16px">
-      Configura tu API key de <strong>Groq</strong> para habilitar transcripción precisa con Whisper. 
-      Groq es <strong>gratuito</strong> — solo crea una cuenta en 
-      <a href="https://console.groq.com" target="_blank" style="color:var(--primary)">console.groq.com</a> 
-      y genera una API key.
+      Elige cómo transcribir tus reuniones en tiempo real.
+      <strong>Groq Whisper</strong> es gratuito y ahora incluye detección de silencio (VAD), contexto en vivo y reintentos automáticos.
+      <strong>Deepgram Nova-3</strong> ofrece streaming real por WebSocket (&lt;300ms) con parciales en vivo y diarización de hablantes.
     </p>
 
     <div class="form-group">
-      <label for="groqApiKeyInput"><i class="fas fa-key"></i> Groq API Key</label>
+      <label for="sttProviderSelect"><i class="fas fa-wave-square"></i> Proveedor de Transcripción</label>
+      <select id="sttProviderSelect" onchange="onSTTProviderChange()">
+        <option value="groq">Groq Whisper (gratis, VAD inteligente)</option>
+        <option value="deepgram">Deepgram Nova-3 (WebSocket tiempo real + diarización)</option>
+        <option value="webspeech">Web Speech API (navegador, sin API key)</option>
+      </select>
+    </div>
+
+    <div class="form-group" id="sttModelGroup">
+      <label for="sttModelSelect"><i class="fas fa-microchip"></i> Modelo STT</label>
+      <select id="sttModelSelect"></select>
+    </div>
+
+    <div class="form-group">
+      <label for="sttLanguageSelect"><i class="fas fa-language"></i> Idioma</label>
+      <select id="sttLanguageSelect">
+        <option value="es">Español (es)</option>
+        <option value="es-419">Español Latinoamérica (es-419 / Deepgram)</option>
+        <option value="en">Inglés (en)</option>
+        <option value="multi">Multilingüe / Spanglish (auto)</option>
+      </select>
+    </div>
+
+    <div class="form-group" id="sttKeyGroup">
+      <label for="sttApiKeyInput"><i class="fas fa-key"></i> API Key (<span id="sttKeyProviderLabel">Groq</span>)</label>
       <div style="display:flex;gap:8px;align-items:center">
-        <input type="password" id="groqApiKeyInput" placeholder="gsk_..." 
-               style="flex:1;font-family:monospace;font-size:0.85rem"
-               oninput="onGroqKeyInput()">
-        <button class="btn btn-secondary btn-sm" onclick="toggleGroqKeyVisibility()" id="btnToggleGroqKey">
-          <i class="fas fa-eye" id="groqKeyEyeIcon"></i>
+        <input type="password" id="sttApiKeyInput" placeholder="gsk_..."
+               style="flex:1;font-family:monospace;font-size:0.85rem">
+        <button class="btn btn-secondary btn-sm" onclick="toggleSTTKeyVisibility()" type="button">
+          <i class="fas fa-eye" id="sttKeyEyeIcon"></i>
         </button>
       </div>
     </div>
 
+    <div style="display:flex;flex-direction:column;gap:8px;margin:12px 0">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.88rem">
+        <input type="checkbox" id="sttUseContextHints" checked>
+        Usar glosario y correcciones de <strong>Contexto del Proyecto</strong> en la transcripción en vivo
+      </label>
+      <label id="sttDiarizeGroup" style="display:none;align-items:center;gap:8px;cursor:pointer;font-size:0.88rem">
+        <input type="checkbox" id="sttDiarizeToggle" checked>
+        Activar diarización de hablantes en vivo (<code>H1, H2...</code> — Deepgram Nova-3)
+      </label>
+    </div>
+
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-      <button class="btn btn-primary" onclick="saveGroqApiKey()">
-        <i class="fas fa-save"></i> Guardar API Key
+      <button class="btn btn-primary" onclick="saveSTTProviderUI()">
+        <i class="fas fa-save"></i> Guardar Configuración STT
       </button>
-      <button class="btn btn-secondary" onclick="clearGroqApiKey()">
-        <i class="fas fa-trash"></i> Eliminar
+      <button class="btn btn-secondary" onclick="testSTTConnection()">
+        <i class="fas fa-plug"></i> Probar conexión
+      </button>
+      <button class="btn btn-secondary" onclick="clearSTTKeyUI()">
+        <i class="fas fa-trash"></i> Borrar Key
       </button>
     </div>
 
-    <div id="groqKeyStatus" style="margin-top:12px;font-size:0.85rem;color:var(--text-secondary)">
-      <i class="fas fa-info-circle"></i> Sin API key — usando reconocimiento de voz del navegador como fallback.
+    <div id="sttProviderStatus" style="margin-top:12px;font-size:0.85rem;color:var(--text-secondary)">
+      <i class="fas fa-info-circle"></i> Configura tu proveedor de transcripción.
     </div>
 
     <details style="margin-top:16px">
       <summary style="cursor:pointer;color:var(--text-secondary);font-size:0.85rem">
-        <i class="fas fa-question-circle"></i> ¿Cómo obtener una API key de Groq gratis?
+        <i class="fas fa-question-circle"></i> ¿Cómo obtener una API key de Groq (gratis) o Deepgram?
       </summary>
       <ol style="margin-top:8px;font-size:0.85rem;color:var(--text-secondary);padding-left:20px;line-height:1.8">
-        <li>Ve a <a href="https://console.groq.com" target="_blank" style="color:var(--primary)">console.groq.com</a></li>
-        <li>Crea una cuenta gratuita (puedes usar Google)</li>
-        <li>En el menú lateral, haz clic en <strong>API Keys</strong></li>
-        <li>Clic en <strong>Create API Key</strong></li>
-        <li>Copia la key (empieza con <code>gsk_</code>) y pégala aquí</li>
+        <li><strong>Groq (gratis):</strong> <a href="https://console.groq.com" target="_blank" style="color:var(--primary)">console.groq.com</a> → <strong>API Keys</strong> → <strong>Create API Key</strong> (empieza con <code>gsk_</code>).</li>
+        <li><strong>Deepgram (tiempo real &lt;300ms):</strong> <a href="https://console.deepgram.com" target="_blank" style="color:var(--primary)">console.deepgram.com</a> → crea una API key con permisos de <em>Usage / Speech-to-Text</em> (suele incluir créditos gratis para probar).</li>
+        <li>Las keys se guardan solo en tu navegador (<code>localStorage</code>), nunca en un servidor propio.</li>
       </ol>
     </details>
   </div>
@@ -66,8 +100,8 @@
       <label for="aiProviderSelect"><i class="fas fa-server"></i> Proveedor</label>
       <select id="aiProviderSelect" onchange="onAIProviderChange()">
         <option value="openrouter">OpenRouter (gratuito)</option>
-        <option value="openai">OpenAI (GPT-4o, GPT-4)</option>
-        <option value="groq">Groq (rápido)</option>
+        <option value="openai">OpenAI (GPT-6)</option>
+        <option value="groq">Groq (ultra rápido)</option>
         <option value="anthropic">Anthropic (Claude)</option>
         <option value="mistral">Mistral AI</option>
         <option value="custom">Personalizado (Custom URL)</option>

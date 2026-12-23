@@ -127,9 +127,11 @@ function endSession() {
     stopScreenCapture();
   }
 
-  if (App.audioStream) {
+  if (App.audioStream || App.systemAudioStream || (typeof _micController !== 'undefined' && _micController) || (typeof _systemController !== 'undefined' && _systemController)) {
     stopAudioCapture();
   }
+
+  if (typeof Storage.flushCloudSync === 'function') Storage.flushCloudSync();
 
   showToast(`✅ Sesión terminada. Duración: ${formatDuration(duration)}`);
 }
@@ -568,11 +570,15 @@ function viewSessionDetails(sessionId) {
                 <i class="fas fa-robot"></i> Resumen IA
                </button>`
         }
-        ${transcripts.length > 0
-          ? `<button class="btn btn-secondary" onclick="generateDetailedReport('${session.id}')">
-              <i class="fas fa-file-alt"></i> Informe Detallado
+        ${session.aiDetailedReport
+          ? `<button class="btn btn-secondary ai-summary-cached" onclick="generateDetailedReport('${session.id}')" title="Informe detallado guardado — clic para ver">
+              <i class="fas fa-file-alt"></i> Informe Detallado <i class="fas fa-bolt ai-cached-icon"></i>
              </button>`
-          : ''
+          : transcripts.length > 0
+            ? `<button class="btn btn-secondary" onclick="generateDetailedReport('${session.id}')">
+                <i class="fas fa-file-alt"></i> Informe Detallado
+               </button>`
+            : ''
         }
         <button class="btn btn-secondary" onclick="exportReportPDF('${session.id}')">
           <i class="fas fa-file-pdf"></i> PDF
@@ -809,7 +815,7 @@ function exportScreenshots(sessionId) {
     <html>
     <head>
       <meta charset="UTF-8">
-      <title>Capturas - ${session.title}</title>
+      <title>Capturas - ${escapeHtml(session.title)}</title>
       <style>
         body { font-family: Arial, sans-serif; padding: 20px; }
         h1 { color: #1a73e8; }
@@ -820,10 +826,10 @@ function exportScreenshots(sessionId) {
     </head>
     <body>
       <h1>Capturas de Sesión</h1>
-      <p><strong>${session.title}</strong> - ${formatDateTime(session.startedAt)}</p>
+      <p><strong>${escapeHtml(session.title)}</strong> - ${formatDateTime(session.startedAt)}</p>
       ${screenshots.map(s => `
         <div class="screenshot">
-          <img src="${s.dataUrl}" alt="Captura">
+          <img src="${escapeHtml(s.dataUrl || s.storageUrl || '')}" alt="Captura">
           <div class="time">${formatDateTime(s.timestamp)}</div>
         </div>
       `).join('')}

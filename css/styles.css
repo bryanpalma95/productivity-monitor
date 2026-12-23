@@ -1871,3 +1871,21 @@ input:checked + .slider:before {
   display: flex;
   gap: 10px;
 }
+
+/* ===== v2.4.0: Etiquetas IA y texto provisional en vivo ===== */
+.ai-tag {
+  background: rgba(64, 196, 255, 0.14);
+  color: var(--primary);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.78em;
+  font-family: inherit;
+  font-weight: 600;
+}
+
+.transcript-entry.interim {
+  opacity: 0.72;
+  font-style: italic;
+  border-left: 2px dashed var(--primary);
+  padding-left: 8px;
+}
