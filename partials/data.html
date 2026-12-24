@@ -198,18 +198,18 @@
         placeholder="Pega aquí el glosario técnico, nombres del equipo, sistemas involucrados, correcciones fonéticas y reglas de negocio clave...
 
 Ejemplo:
-GLOSARIO: Archer = plataforma GRC, Snowflake = datalake, Jira = gestión proyectos
-EQUIPO: Brian (QA), Mari (coordinadora), Nico (dev)
-CORRECCIONES: NoFlex → Snowflake, Gira → Jira
-PROYECTO: Certificación integraciones Archer GRC SaaS"></textarea>
+GLOSARIO: CRM = gestión comercial, DataWarehouse = base analítica, Tracker = gestión de incidentes
+EQUIPO: Ana (PM), Luis (Dev), Sofía (QA)
+CORRECCIONES: datawar → DataWarehouse, yira → Tracker
+PROYECTO: Implementación de integraciones internas"></textarea>
     </div>
 
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
       <button class="btn btn-primary" onclick="saveProjectContext()">
         <i class="fas fa-save"></i> Guardar contexto
       </button>
-      <button class="btn btn-secondary" onclick="loadArcherContext()">
-        <i class="fas fa-magic"></i> Cargar plantilla Archer
+      <button class="btn btn-secondary" onclick="loadSampleContext()">
+        <i class="fas fa-magic"></i> Cargar plantilla de ejemplo
       </button>
       <button class="btn btn-secondary" onclick="clearProjectContextUI()">
         <i class="fas fa-trash"></i> Limpiar

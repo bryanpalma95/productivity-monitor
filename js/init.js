@@ -264,71 +264,43 @@ function clearProjectContextUI() {
   showToast('🗑️ Contexto eliminado');
 }
 
-function loadArcherContext() {
-  const template = `CONTEXTO DEL PROYECTO (Proyecto Archer GRC SaaS — Transbank):
+function loadSampleContext() {
+  const template = `CONTEXTO DEL PROYECTO (Plantilla de ejemplo — reemplaza con los datos de tu proyecto):
 
 GLOSARIO TÉCNICO:
-- Archer: plataforma SaaS GRC (Governance, Risk & Compliance) — reemplaza OpenPage/IBM
-- Snowflake: base de datos cloud (Datalake Personas de Transbank — ~600 registros colaboradores)
-- Jira: herramienta de gestión de proyectos/incidentes (transbankcl.atlassian.net)
-- QlikSense: plataforma BI para dashboards ejecutivos
-- Lambda: funciones serverless AWS que ejecutan las integraciones
-- API Gateway: punto de entrada REST en AWS
-- S3: almacenamiento de archivos en AWS (CSV intermedios)
-- CAWA / Control-M: orquestador de mallas batch
-- GRC: Governance, Risk and Compliance
-- Full Refresh: actualización que reemplaza TODA la data (no incremental)
-- ODA: On-Demand Application (módulo custom de Archer)
-- C2/C4: controles de riesgo que Archer actualiza en Jira
-- Feature 01-08: las 8 integraciones a certificar
+- CRM Cloud: plataforma principal de gestión comercial
+- DataWarehouse: base de datos analítica en la nube
+- Tracker: herramienta de gestión de proyectos e incidentes
+- BI Dashboard: plataforma de reportes ejecutivos
+- API Gateway: punto de entrada REST para integraciones
+- ETL Batch: proceso programado de carga de datos
 
 CORRECCIONES FONÉTICAS (errores comunes de speech-to-text):
-- "snoflex", "NoFlex", "snowflex", "snow flex" → Snowflake
-- "Gira", "chira", "jira" → Jira
-- "ACTIV", "activ" → Archer (la plataforma)
-- "Asertiva", "assertiva" → Asertiva (proveedor de soporte)
-- "Contralm", "contralo" → Contraloría
-- "datalake personas", "data lake" → Datalake Personas (Snowflake)
-- "caua", "cava" → CAWA (Control-M)
+- "data ware", "datawar" → DataWarehouse
+- "yira", "gira" → Tracker
+- "apei", "api geit" → API Gateway
 
 EQUIPO DEL PROYECTO:
-- Brian (Bryan, Braia): QA Engineer — el que graba las sesiones
-- Mariela (Mari): Coordinadora del proyecto
-- Chris (Crisler): BA — explica historias de usuario
-- Carlos: Arquitecto de solución
-- Nico: Desarrollador de APIs (AWS Lambda)
-- Ariel: Reportes QlikSense
-- Jorlani: Usuaria de negocio (Riesgo)
-- Tommy / Tomás: Infraestructura
-- Felipe Olmos: Proveedor Asertiva (Archer)
-- Tito: Gestiones internas
-- Carola: Contraloría
-- Oscar: Miembro del equipo QA
-- Álvaro: Miembro del equipo (certificación, pruebas)
-- Virginia: Gestión de recursos
-
-STREAMS DEL PROYECTO:
-1. Snowflake → Archer (Colaboradores/Personas) — PP: 24 Sep — FOCO PRINCIPAL
-2. Jira ↔ Archer (Incidentes + Portafolio + C2/C4) — PP: 29 Oct
-3. Archer → QlikSense (Auditorías + Planes Riesgo N2) — PP: 10 Sep
-4. QlikSense Auditoría — PP: 27 Ago (ya certificado por Ariel)
+- Coordinador/a: gestión y seguimiento
+- Analista funcional: historias de usuario y criterios
+- Arquitectura: diseño técnico e integraciones
+- Desarrollo: implementación de APIs y pipelines
+- QA: certificación y pruebas de aceptación
 
 REGLAS DE NEGOCIO CLAVE:
-- Unidad de negocio: prioridad Area hija > Subgerencia > Gerencia
-- Colaboradores inactivos: no se eliminan, no son asignables como nuevos responsables
-- Exclusión RECO: iniciativas Jira con tipo/categoría RECO no se integran
-- C2/C4: no editables en Jira, solo Archer los actualiza, no sobreescribir con vacíos
-- 4 campos rechazados en Incidentes (Proceso origen, Proceso afectado, Producto, Proveedor)
-- Registro de trazabilidad: campos son procesados/exitosos/con error (NO "imputados")
-- Flujo técnico: Snowflake COPY INTO → S3 (CSV) → Lambda → API Gateway → Archer consume`;
+- Agrega aquí las reglas, restricciones y términos propios de tu equipo
+- Este texto se guarda SOLO en tu navegador (localStorage) y no se sube al repositorio`;
 
   const textarea = document.getElementById('projectContextInput');
   if (textarea) {
     textarea.value = template;
     _updateProjectContextStats(template);
   }
-  showToast('📋 Plantilla Archer cargada — revisa y guarda');
+  showToast('📋 Plantilla de ejemplo cargada — personalízala y guarda');
 }
+
+// Alias por compatibilidad con versiones anteriores
+function loadArcherContext() { return loadSampleContext(); }
 
 // ===== Onboarding — Guía de primera vez =====
 let _onboardingStep = 1;
